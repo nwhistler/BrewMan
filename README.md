@@ -21,6 +21,7 @@ Phases 1 to 4 and the follow-ups below are done. Phase 1 is read-only:
 - The Add sheet also searches the App Store (`mas search`, which fills in the id) and checks that a tap exists on GitHub (`github.com/user/homebrew-repo`).
 - Install, removal and upgrade logs hide Homebrew warning blocks (such as tap deprecation notices) and show a count; a button shows them dimmed. Errors are never hidden.
 - The Dock icon shows how many Brewfile items are not installed.
+- Update notifications: while the app is open it checks on launch and every 6 hours. Settings (⌘,) has a switch that installs a launchd agent (`~/Library/LaunchAgents/com.nate.BrewMan.updatecheck.plist`) that runs `BrewMan --check-updates` daily at 10:00 with no window, so the notice arrives when the app is closed too. It runs `brew update`, then `brew outdated`. You are told at most once per 20 hours, and the same list is repeated only after 3 days. Clicking the notification opens the Upgrades sheet. This needs the built app (`scripts/bundle.sh`), because notifications do not work from `swift run`. The agent points at the app's path, so switch it off and on again if you move the app.
 - Toggles an entry between active and commented out (`#cask "x"`). Only that line changes.
 - Adds an entry in sorted position (rejects duplicates, including commented-out ones). Edits re-read the file first, so outside changes are not overwritten.
 

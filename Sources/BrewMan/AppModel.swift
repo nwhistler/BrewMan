@@ -14,6 +14,8 @@ final class AppModel {
         case failed(String)
     }
 
+    static let shared = AppModel()
+
     let store = BrewfileStore()
 
     var selectedKind: BrewfileKind = .cask
@@ -193,6 +195,20 @@ final class AppModel {
         }
         await checkUpgrades(refreshIndex: false)
         await checkBundle()
+    }
+
+    func openUpgrades() {
+        showingUpgradeSheet = true
+        Task { await checkUpgrades(refreshIndex: false) }
+    }
+
+    /// While the app is open: check for updates now and every few hours, and notify
+    /// within the same once-a-day limit as the background job.
+    func watchForUpdates() async {
+        while !Task.isCancelled {
+            await UpdateNotifier.checkAndNotify(refreshIndex: false)
+            try? await Task.sleep(for: .seconds(6 * 3600))
+        }
     }
 
     func cancelInstall() { installTask?.cancel() }

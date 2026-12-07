@@ -141,3 +141,36 @@ struct MoreCoreTests {
         #expect(r.hidden == 5)
     }
 }
+
+@Suite("Update notification policy and agent")
+struct UpdateAgentTests {
+    let pkgs = [OutdatedPackage(kind: .brew, name: "z3", installed: "1", current: "2"),
+                OutdatedPackage(kind: .cask, name: "foo", installed: "1", current: "2")]
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func policy() {
+        let sig = UpdateNotificationPolicy.signature(pkgs)
+        #expect(!UpdateNotificationPolicy.shouldNotify(packages: [], lastSignature: nil, lastDate: nil, now: now))
+        #expect(UpdateNotificationPolicy.shouldNotify(packages: pkgs, lastSignature: nil, lastDate: nil, now: now))
+        // Told 2 hours ago: stay quiet even if the list changed.
+        #expect(!UpdateNotificationPolicy.shouldNotify(packages: pkgs, lastSignature: "x", lastDate: now.addingTimeInterval(-7200), now: now))
+        // A day later: a changed list notifies, the same list waits.
+        let dayAgo = now.addingTimeInterval(-24 * 3600)
+        #expect(UpdateNotificationPolicy.shouldNotify(packages: pkgs, lastSignature: "x", lastDate: dayAgo, now: now))
+        #expect(!UpdateNotificationPolicy.shouldNotify(packages: pkgs, lastSignature: sig, lastDate: dayAgo, now: now))
+        #expect(UpdateNotificationPolicy.shouldNotify(packages: pkgs, lastSignature: sig, lastDate: now.addingTimeInterval(-4 * 24 * 3600), now: now))
+    }
+
+    @Test func messageNamesPackages() {
+        let m = UpdateNotificationPolicy.message(for: pkgs)
+        #expect(m.body == "2 packages can be upgraded: foo, z3.")
+    }
+
+    @Test func plistRunsHeadlessCheckDaily() throws {
+        let data = try UpdateAgent.plist(executable: "/Apps/BrewMan.app/Contents/MacOS/BrewMan", hour: 9, minute: 30)
+        let dict = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(dict["ProgramArguments"] as? [String] == ["/Apps/BrewMan.app/Contents/MacOS/BrewMan", "--check-updates"])
+        #expect((dict["StartCalendarInterval"] as? [String: Int]) == ["Hour": 9, "Minute": 30])
+        #expect(dict["RunAtLoad"] as? Bool == false)
+    }
+}
