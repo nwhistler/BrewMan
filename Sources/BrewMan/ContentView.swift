@@ -71,6 +71,7 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom) { StatusBar() }
         .overlay(alignment: .bottomTrailing) { AppUpdateBanner().padding(.trailing, 16).padding(.bottom, 48) }
         .sheet(isPresented: $model.showingAddSheet) { AddEntrySheet() }
+        .sheet(isPresented: $model.showingSetup, onDismiss: { model.reload() }) { SetupWizard() }
         .sheet(isPresented: $model.showingInstallSheet) { InstallSheet() }
         .sheet(isPresented: $model.showingCleanupSheet) { CleanupSheet() }
         .sheet(isPresented: $model.showingUpgradeSheet) { UpgradeSheet() }
@@ -108,11 +109,13 @@ private struct EntryListView: View {
 
         Group {
             if let error = model.store.loadErrors[model.selectedKind] {
-                ContentUnavailableView(
-                    "Could not read \(model.selectedKind.fileName)",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(error)
-                )
+                ContentUnavailableView {
+                    Label("Could not read \(model.selectedKind.fileName)", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Set Up Brewfile…") { model.showingSetup = true }
+                }
             } else {
                 List(model.visibleEntries, selection: $model.selectedEntryID) { entry in
                     EntryRow(entry: entry, showsKind: model.isSearchingEverything).tag(entry.id)

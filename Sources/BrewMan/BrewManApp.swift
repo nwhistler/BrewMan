@@ -47,6 +47,7 @@ struct BrewManApp: App {
                 .environment(model)
                 .frame(minWidth: 760, minHeight: 480)
                 .task {
+                    model.offerSetupIfNeeded()
                     model.reload()
                     await model.watchForUpdates()
                 }
@@ -57,6 +58,7 @@ struct BrewManApp: App {
             CommandGroup(after: .newItem) {
                 Button("Reload Brewfiles") { model.reload() }
                     .keyboardShortcut("r", modifiers: .command)
+                Button("Set Up Brewfile…") { model.showingSetup = true }
                 Button("Check Bundle") { Task { await model.checkBundle() } }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
             }

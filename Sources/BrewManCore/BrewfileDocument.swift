@@ -92,11 +92,28 @@ public struct BrewfileDocument: Sendable {
         if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             line += " # " + note.replacingOccurrences(of: "\n", with: " ")
         }
+        return try insert(line: line, name: name, active: true)
+    }
+
+    /// Inserts a prepared entry line (options and a commented-out state kept) in sorted position.
+    /// Throws `duplicate` when the name is already in the file, active or not.
+    @discardableResult
+    public mutating func addRaw(_ line: String) throws -> Int {
+        guard let parsed = BrewEntry(parsing: line, lineIndex: 0), parsed.kind == kind else {
+            throw EditError.invalidName
+        }
+        if entries.contains(where: { $0.name.caseInsensitiveCompare(parsed.name) == .orderedSame }) {
+            throw EditError.duplicate(parsed.name)
+        }
+        return try insert(line: line, name: parsed.name, active: parsed.isActive)
+    }
+
+    private mutating func insert(line: String, name: String, active: Bool) throws -> Int {
         let short = String(name.split(separator: "/").last ?? Substring(name))
-        // Sort among active entries: a file often has a commented-out block on top and the
-        // alphabetical list below it, and a new active entry belongs in the list.
-        let active = entries.filter(\.isActive)
-        let all = active.isEmpty ? entries : active
+        // Sort among entries in the same state: a file often has a commented-out block and an
+        // active list, and a new entry belongs with its own kind.
+        let sameState = entries.filter { $0.isActive == active }
+        let all = sameState.isEmpty ? entries : sameState
         let insertAt: Int
         if let next = all.first(where: {
             $0.shortName.localizedCaseInsensitiveCompare(short) == .orderedDescending

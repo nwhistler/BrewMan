@@ -26,6 +26,7 @@ final class AppModel {
     var showCommentedOut = true
     private(set) var bundleStatus: BundleStatus = .unknown
     var showingAddSheet = false
+    var showingSetup = false
     var editError: String?
 
     enum InstallState: Equatable {
@@ -97,6 +98,11 @@ final class AppModel {
         } else {
             detailsFailed.insert(key)
         }
+    }
+
+    /// Offers the setup wizard when the Brewfile folder is not set up yet.
+    func offerSetupIfNeeded() {
+        if !BrewfileSetup.isSetUp(root: store.rootURL) { showingSetup = true }
     }
 
     func reload() {
