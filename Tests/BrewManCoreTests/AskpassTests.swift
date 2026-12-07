@@ -174,3 +174,43 @@ struct UpdateAgentTests {
         #expect(dict["RunAtLoad"] as? Bool == false)
     }
 }
+
+@Suite("Package details")
+struct PackageDetailsTests {
+    @Test func githubSourceGivesReleasesPage() {
+        let link = PackageDetailsLoader.releaseLink(
+            candidates: ["https://github.com/Z3Prover/z3/archive/refs/tags/z3-5.5.0.tar.gz"], homepage: "https://x.org")
+        #expect(link?.url.absoluteString == "https://github.com/Z3Prover/z3/releases")
+        #expect(link?.isReleaseNotes == true)
+    }
+
+    @Test func fallsBackToHomepage() {
+        let link = PackageDetailsLoader.releaseLink(candidates: ["https://ftpmirror.gnu.org/wget.tar.gz"], homepage: "https://www.gnu.org/software/wget/")
+        #expect(link?.label == "Homepage")
+        #expect(PackageDetailsLoader.releaseLink(candidates: [nil], homepage: nil) == nil)
+    }
+
+    @Test func parsesFormulaAndCask() {
+        let json = Data(#"""
+        {"formulae":[{"name":"z3","desc":"Prover","homepage":"https://github.com/Z3Prover/z3","versions":{"stable":"5.5.0"},"revision":1,"linked_keg":"5.4.2","installed":[{"version":"5.4.2"}],"urls":{"stable":{"url":"https://github.com/Z3Prover/z3/archive/x.tar.gz"}}}],
+         "casks":[{"token":"cyberduck","desc":"Browser","homepage":"https://cyberduck.io/","version":"9.6.0,46406","installed":null,"url":"https://update.cyberduck.io/a.zip"}]}
+        """#.utf8)
+        let all = PackageDetailsLoader.parseInfo(json)
+        let z3 = all["brew:z3"]
+        #expect(z3?.latestVersion == "5.5.0_1")
+        #expect(z3?.installedVersion == "5.4.2")
+        #expect(z3?.isOutdated == true)
+        let duck = all["cask:cyberduck"]
+        #expect(duck?.latestVersion == "9.6.0 (46406)")
+        #expect(duck?.isInstalled == false)
+        #expect(duck?.releaseLink?.label == "Homepage")
+    }
+
+    @Test func parsesMas() {
+        let info = "App ▁▁▁▁▁▁▁▁ Xcode\nVersion ▁▁▁▁ 27.2\nFrom ▁▁▁▁▁▁▁ https://apps.apple.com/us/app/xcode/id497799835?mt=12\n"
+        let d = PackageDetailsLoader.parseMasInfo(info)
+        #expect(d.latestVersion == "27.2")
+        #expect(d.releaseLink?.label == "App Store page")
+        #expect(PackageDetailsLoader.parseMasList(" 497799835  Xcode  (27.1)\n")[497799835] == "27.1")
+    }
+}

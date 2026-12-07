@@ -69,9 +69,30 @@ final class AppModel {
     private(set) var upgradeRun: UpgradeRun = .idle
     private(set) var upgradeLog = ""
     var showingUpgradeSheet = false
+    private(set) var details: [String: PackageDetails] = [:]
+    private(set) var detailsLoading: Set<String> = []
+    private(set) var detailsFailed: Set<String> = []
+    private(set) var upgradeLinks: [String: ReleaseLink] = [:]
     private var installTask: Task<Void, Never>?
 
+    func detailsKey(_ entry: BrewEntry) -> String { "\(entry.kind.rawValue):\(entry.name)" }
+
+    /// Loads description, versions and release link for the selected entry (cached until a reload).
+    func loadDetails(for entry: BrewEntry) async {
+        let key = detailsKey(entry)
+        guard details[key] == nil, !detailsLoading.contains(key) else { return }
+        detailsLoading.insert(key)
+        detailsFailed.remove(key)
+        defer { detailsLoading.remove(key) }
+        if let loaded = try? await PackageDetailsLoader.details(for: entry) {
+            details[key] = loaded
+        } else {
+            detailsFailed.insert(key)
+        }
+    }
+
     func reload() {
+        details = [:]
         store.reload()
         Task { await checkBundle() }
     }
@@ -174,7 +195,9 @@ final class AppModel {
                 }
             }
             upgradeCheck = .checking("Checking for outdated packages…")
-            upgradeCheck = .ready(try await BrewRunner.outdated())
+            let list = try await BrewRunner.outdated()
+            upgradeCheck = .ready(list)
+            upgradeLinks = await PackageDetailsLoader.releaseLinks(for: list)
         } catch {
             upgradeCheck = .failed(error.localizedDescription)
         }
@@ -193,6 +216,7 @@ final class AppModel {
         } catch {
             upgradeRun = .failed(error.localizedDescription)
         }
+        details = [:]
         await checkUpgrades(refreshIndex: false)
         await checkBundle()
     }

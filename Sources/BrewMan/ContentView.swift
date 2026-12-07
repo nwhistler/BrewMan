@@ -161,7 +161,15 @@ private struct EntryDetailView: View {
 
     var body: some View {
         if let entry = model.selectedEntry {
+            let key = model.detailsKey(entry)
             Form {
+                if let info = model.details[key] {
+                    DetailsSection(info: info, kind: entry.kind)
+                } else if model.detailsLoading.contains(key) {
+                    HStack { ProgressView().controlSize(.small); Text("Asking Homebrew…").foregroundStyle(.secondary) }
+                } else if model.detailsFailed.contains(key) {
+                    Text("Could not load details from Homebrew.").foregroundStyle(.secondary)
+                }
                 LabeledContent("Name", value: entry.name)
                 LabeledContent("Type", value: entry.kind.displayName)
                 LabeledContent("State", value: entry.isActive ? "Active" : "Commented out")
@@ -178,6 +186,7 @@ private struct EntryDetailView: View {
             }
             .formStyle(.grouped)
             .navigationTitle(entry.shortName)
+            .task(id: key) { await model.loadDetails(for: entry) }
             .toolbar {
                 ToolbarItem {
                     Button { model.toggle(entry) } label: {
@@ -190,6 +199,37 @@ private struct EntryDetailView: View {
         } else {
             ContentUnavailableView("No Selection", systemImage: "shippingbox",
                                    description: Text("Choose an entry to see its details."))
+        }
+    }
+}
+
+private struct DetailsSection: View {
+    let info: PackageDetails
+    let kind: BrewfileKind
+
+    var body: some View {
+        if let text = info.description {
+            LabeledContent("About") { Text(text).multilineTextAlignment(.trailing) }
+        }
+        if kind != .tap {
+            if let latest = info.latestVersion {
+                if info.isInstalled && !info.isOutdated {
+                    LabeledContent("Version", value: "\(latest) (up to date)")
+                } else {
+                    LabeledContent("Latest version", value: latest)
+                    LabeledContent("Installed", value: info.installedVersion ?? "Not installed")
+                }
+            } else if let installed = info.installedVersion {
+                LabeledContent("Installed", value: installed)
+            }
+        }
+        if let link = info.releaseLink {
+            LabeledContent(link.isReleaseNotes ? "Release notes" : "Link") {
+                Link(link.isReleaseNotes ? "View releases" : link.label, destination: link.url)
+            }
+        }
+        if let home = info.homepage, home != info.releaseLink?.url {
+            LabeledContent("Homepage") { Link(home.host() ?? home.absoluteString, destination: home) }
         }
     }
 }
@@ -618,6 +658,10 @@ private struct UpgradeSheet: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Text(package.kind == .cask ? "Cask" : "Formula")
                             .font(.caption).foregroundStyle(.secondary)
+                        if let link = model.upgradeLinks[package.id] {
+                            Link(destination: link.url) { Image(systemName: link.isReleaseNotes ? "doc.text" : "safari") }
+                                .help("\(link.label) for \(package.name)")
+                        }
                     }
                 }
             }
