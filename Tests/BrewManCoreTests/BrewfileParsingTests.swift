@@ -190,3 +190,13 @@ struct BrewfileEditingTests {
         #expect(throws: BrewfileDocument.EditError.invalidName) { try doc.add(name: "a\"b") }
     }
 }
+
+@Suite("Add with a commented-out block on top")
+struct AddIntoMixedFileTests {
+    @Test func newActiveEntryGoesInTheActiveList() throws {
+        let text = "/-- Brew /\n# brew \"python@3.9\" old\n# brew \"x\" no\nbrew \"ack\"\nbrew \"jq\"\n"
+        var doc = BrewfileDocument(kind: .brew, text: text)
+        try doc.add(name: "cowsay")
+        #expect(doc.render() == "/-- Brew /\n# brew \"python@3.9\" old\n# brew \"x\" no\nbrew \"ack\"\nbrew \"cowsay\"\nbrew \"jq\"\n")
+    }
+}

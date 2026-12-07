@@ -79,7 +79,7 @@ public struct BrewfileDocument: Sendable {
     }
 
     /// Adds `kind "name"` (plus `, id:` for mas and an optional `# note`) before the first
-    /// entry that sorts after it, or after the last entry when none does. Returns its line index.
+    /// active entry that sorts after it, or after the last active entry when none does. Returns its line index.
     @discardableResult
     public mutating func add(name: String, masID: Int? = nil, note: String? = nil) throws -> Int {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,7 +93,10 @@ public struct BrewfileDocument: Sendable {
             line += " # " + note.replacingOccurrences(of: "\n", with: " ")
         }
         let short = String(name.split(separator: "/").last ?? Substring(name))
-        let all = entries
+        // Sort among active entries: a file often has a commented-out block on top and the
+        // alphabetical list below it, and a new active entry belongs in the list.
+        let active = entries.filter(\.isActive)
+        let all = active.isEmpty ? entries : active
         let insertAt: Int
         if let next = all.first(where: {
             $0.shortName.localizedCaseInsensitiveCompare(short) == .orderedDescending

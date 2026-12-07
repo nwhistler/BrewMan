@@ -16,10 +16,12 @@ public struct BundleCheckResult: Sendable, Equatable {
 
 public enum BrewRunnerError: Error, LocalizedError, Sendable {
     case brewNotFound(String)
+    case commandFailed(String)
 
     public var errorDescription: String? {
         switch self {
-        case .brewNotFound(let path): "Homebrew was not found at \(path)."
+        case .brewNotFound(let path): "\(path) was not found."
+        case .commandFailed(let output): output.isEmpty ? "The command failed." : output
         }
     }
 }
@@ -32,9 +34,12 @@ public enum BrewRunnerError: Error, LocalizedError, Sendable {
 public enum BrewRunner {
     public static let brewPath = "/opt/homebrew/bin/brew"
 
-    public static func run(_ arguments: [String]) async throws -> BrewCommandResult {
-        guard FileManager.default.isExecutableFile(atPath: brewPath) else {
-            throw BrewRunnerError.brewNotFound(brewPath)
+    public static let masPath = "/opt/homebrew/bin/mas"
+
+    public static func run(_ arguments: [String], executable: String = brewPath,
+                           extraEnvironment: [String: String] = [:]) async throws -> BrewCommandResult {
+        guard FileManager.default.isExecutableFile(atPath: executable) else {
+            throw BrewRunnerError.brewNotFound(executable)
         }
 
         // A GUI app does not inherit the shell's PATH, so set one that brew's helpers need.
@@ -42,12 +47,13 @@ public enum BrewRunner {
         environment["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
         environment["HOMEBREW_NO_AUTO_UPDATE"] = "1"
         environment["HOMEBREW_NO_ENV_HINTS"] = "1"
+        for (key, value) in extraEnvironment { environment[key] = value }
         let finalEnvironment = environment
 
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
-                process.executableURL = URL(fileURLWithPath: brewPath)
+                process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = arguments
                 process.environment = finalEnvironment
 

@@ -1,3 +1,4 @@
+import AppKit
 import BrewManCore
 import Foundation
 import Observation
@@ -50,6 +51,22 @@ final class AppModel {
     }
     private(set) var removalState: RemovalState = .idle
     private(set) var removalLog = ""
+    enum UpgradeCheck: Equatable {
+        case idle
+        case checking(String)
+        case ready([OutdatedPackage])
+        case failed(String)
+    }
+    private(set) var upgradeCheck: UpgradeCheck = .idle
+    enum UpgradeRun: Equatable {
+        case idle
+        case running
+        case finished(upgraded: Int, failed: Int)
+        case failed(String)
+    }
+    private(set) var upgradeRun: UpgradeRun = .idle
+    private(set) var upgradeLog = ""
+    var showingUpgradeSheet = false
     private var installTask: Task<Void, Never>?
 
     func reload() {
@@ -65,6 +82,7 @@ final class AppModel {
         } catch {
             bundleStatus = .failed(error.localizedDescription)
         }
+        updateDockBadge()
     }
 
     func startInstall() {
@@ -129,6 +147,51 @@ final class AppModel {
             removalState = .failed(error.localizedDescription)
         }
         await previewCleanup()
+        await checkBundle()
+    }
+
+    /// The Dock icon shows how many Brewfile items are not installed.
+    private func updateDockBadge() {
+        if case .missing(let items) = bundleStatus, !items.isEmpty {
+            NSApp?.dockTile.badgeLabel = String(items.count)
+        } else {
+            NSApp?.dockTile.badgeLabel = nil
+        }
+    }
+
+    /// Lists outdated packages. With `refreshIndex`, runs `brew update` first.
+    func checkUpgrades(refreshIndex: Bool) async {
+        guard upgradeRun != .running else { return }
+        do {
+            if refreshIndex {
+                upgradeCheck = .checking("Updating Homebrew…")
+                let code = try await BrewRunner.update { _ in }
+                if code != 0 {
+                    upgradeCheck = .failed("brew update exited with code \(code).")
+                    return
+                }
+            }
+            upgradeCheck = .checking("Checking for outdated packages…")
+            upgradeCheck = .ready(try await BrewRunner.outdated())
+        } catch {
+            upgradeCheck = .failed(error.localizedDescription)
+        }
+    }
+
+    func upgrade(_ packages: [OutdatedPackage]) async {
+        guard upgradeRun != .running, !packages.isEmpty else { return }
+        upgradeLog = ""
+        upgradeRun = .running
+        do {
+            let results = try await BrewRunner.upgrade(packages) { text in
+                Task { @MainActor in self.upgradeLog += text }
+            }
+            let failed = results.filter { $0.exitCode != 0 }.count
+            upgradeRun = .finished(upgraded: results.count - failed, failed: failed)
+        } catch {
+            upgradeRun = .failed(error.localizedDescription)
+        }
+        await checkUpgrades(refreshIndex: false)
         await checkBundle()
     }
 

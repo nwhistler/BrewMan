@@ -4,7 +4,9 @@ import Foundation
 public struct SearchResult: Identifiable, Hashable, Sendable {
     public let kind: BrewfileKind
     public let name: String
-    public var id: String { "\(kind.rawValue):\(name)" }
+    /// App Store id, for `mas` results.
+    public var masID: Int? = nil
+    public var id: String { "\(kind.rawValue):\(name):\(masID.map(String.init) ?? "")" }
 }
 
 public struct PackageInfo: Sendable, Equatable {
@@ -64,5 +66,40 @@ extension BrewRunner {
         // Warnings can precede the JSON on the merged stream, so start at the first brace.
         guard let start = output.firstIndex(of: "{") else { return nil }
         return parseInfo(Data(output[start...].utf8))
+    }
+}
+
+extension BrewRunner {
+    /// `mas search` lines look like ` 497799835  Xcode  (26.1)`.
+    public static func parseMasSearch(_ output: String) -> [SearchResult] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let space = trimmed.firstIndex(of: " "), let id = Int(trimmed[..<space]) else { return nil }
+            var name = trimmed[space...].trimmingCharacters(in: .whitespaces)
+            // Drop the trailing "(version)" column.
+            if let paren = name.range(of: "  (", options: .backwards) { name = String(name[..<paren.lowerBound]) }
+            name = name.trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : SearchResult(kind: .mas, name: name, masID: id)
+        }
+    }
+
+    public static func searchMas(_ term: String) async throws -> [SearchResult] {
+        let term = term.trimmingCharacters(in: .whitespaces)
+        guard !term.isEmpty else { return [] }
+        return parseMasSearch(try await run(["search", term], executable: masPath).output)
+    }
+
+    /// Whether `user/repo` exists as `github.com/user/homebrew-repo`, which is where `brew tap` looks.
+    /// Returns nil when the name is not in that form or git could not be run.
+    public static func tapExists(_ name: String) async -> Bool? {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-")
+            && $0.allSatisfy { $0.isLetter || $0.isNumber || "._-".contains($0) } }) else { return nil }
+        let repo = parts[1].hasPrefix("homebrew-") ? parts[1] : "homebrew-" + parts[1]
+        guard let result = try? await run(
+            ["ls-remote", "--exit-code", "https://github.com/\(parts[0])/\(repo)", "HEAD"],
+            executable: "/usr/bin/git", extraEnvironment: ["GIT_TERMINAL_PROMPT": "0"]
+        ) else { return nil }
+        return result.succeeded
     }
 }

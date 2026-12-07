@@ -111,3 +111,33 @@ struct RemovalTests {
         #expect(BrewRunner.removalOrder(items).map(\.kind) == [.cask, .brew, .tap])
     }
 }
+
+@Suite("Upgrades, mas search, log format")
+struct MoreCoreTests {
+    @Test func parsesOutdatedJSONAndSkipsPinned() {
+        let json = #"warn\n{"formulae":[{"name":"z3","installed_versions":["5.4.2"],"current_version":"5.5.0","pinned":false},{"name":"p","installed_versions":["1"],"current_version":"2","pinned":true}],"casks":[{"name":"foo","installed_versions":["1"],"current_version":"2"}]}"#
+        let items = BrewRunner.parseOutdated(json.replacingOccurrences(of: "warn\\n", with: "warn\n"))
+        #expect(items.map(\.name) == ["foo", "z3"])
+        #expect(items.last?.command == ["upgrade", "--formula", "z3"])
+        #expect(OutdatedPackage(kind: .brew, name: "-x", installed: "", current: "").command == nil)
+    }
+
+    @Test func parsesMasSearch() {
+        let out = " 497799835  Xcode                       (26.1)\n1496833156  Swift Playground  (4.7)\n"
+        let r = BrewRunner.parseMasSearch(out)
+        #expect(r.map(\.name) == ["Xcode", "Swift Playground"])
+        #expect(r.map(\.masID) == [497799835, 1496833156])
+    }
+
+    @Test func tapNameValidation() async {
+        #expect(await BrewRunner.tapExists("nope") == nil)
+        #expect(await BrewRunner.tapExists("-x/y") == nil)
+    }
+
+    @Test func hidesWarningBlocksOnly() {
+        let log = "Warning: Calling x\nReport this issue to the tap:\n  https://x\n  /a/b.rb:1\n\n==> Uninstalling\nError: real problem\n"
+        let r = LogFormat.withoutWarnings(log)
+        #expect(r.text == "==> Uninstalling\nError: real problem\n")
+        #expect(r.hidden == 5)
+    }
+}

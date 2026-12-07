@@ -41,6 +41,15 @@ struct ContentView: View {
                 .disabled(model.installState == .running)
             }
             ToolbarItem {
+                Button {
+                    model.showingUpgradeSheet = true
+                    Task { await model.checkUpgrades(refreshIndex: false) }
+                } label: {
+                    Label("Upgrades", systemImage: "arrow.up.circle")
+                }
+                .help("See outdated packages and upgrade them")
+            }
+            ToolbarItem {
                 Button { Task { await model.previewCleanup() } } label: {
                     Label("Cleanup Preview", systemImage: "sparkles")
                 }
@@ -63,6 +72,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showingAddSheet) { AddEntrySheet() }
         .sheet(isPresented: $model.showingInstallSheet) { InstallSheet() }
         .sheet(isPresented: $model.showingCleanupSheet) { CleanupSheet() }
+        .sheet(isPresented: $model.showingUpgradeSheet) { UpgradeSheet() }
         .alert("Could not save", isPresented: Binding(
             get: { model.editError != nil },
             set: { if !$0 { model.editError = nil } }
@@ -232,12 +242,13 @@ private struct AddEntrySheet: View {
     @State private var searched = false
     @State private var picked: SearchResult?
     @State private var info: PackageInfo?
+    @State private var tapStatus: String?
 
     private var masID: Int? { Int(masIDText.trimmingCharacters(in: .whitespaces)) }
     private var canAdd: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty && (kind != .mas || masID != nil)
     }
-    private var canSearch: Bool { kind == .brew || kind == .cask }
+    private var canSearch: Bool { kind == .brew || kind == .cask || kind == .mas }
 
     var body: some View {
         Form {
@@ -255,6 +266,17 @@ private struct AddEntrySheet: View {
                     resultsView
                 }
             }
+            if kind == .tap {
+                Section("Check tap") {
+                    HStack {
+                        Button("Check on GitHub") { Task { await checkTap() } }
+                            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        if let tapStatus { Text(tapStatus).font(.callout).foregroundStyle(.secondary) }
+                    }
+                    Text("Taps are named user/repo and live at github.com/user/homebrew-repo.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Entry") {
                 TextField("Name", text: $name, prompt: Text(kind == .mas ? "App name" : "e.g. firefox"))
                 if kind == .mas {
@@ -269,6 +291,8 @@ private struct AddEntrySheet: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .onAppear { kind = model.selectedKind }
+        .onChange(of: kind) { results = []; searched = false; picked = nil; info = nil; tapStatus = nil }
+        .onChange(of: name) { tapStatus = nil }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
@@ -298,7 +322,8 @@ private struct AddEntrySheet: View {
                     if model.store.entries(of: result.kind).contains(where: { $0.name == result.name }) {
                         Text("In Brewfile").font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(result.kind == .cask ? "Cask" : "Formula").font(.caption).foregroundStyle(.secondary)
+                    Text(result.kind == .cask ? "Cask" : result.kind == .mas ? "App Store" : "Formula")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .tag(result.id)
             }
@@ -319,10 +344,19 @@ private struct AddEntrySheet: View {
         info = nil
         defer { searching = false; searched = true }
         do {
-            results = try await BrewRunner.search(query)
+            results = kind == .mas ? try await BrewRunner.searchMas(query) : try await BrewRunner.search(query)
         } catch {
             results = []
             searchError = error.localizedDescription
+        }
+    }
+
+    private func checkTap() async {
+        let wanted = name.trimmingCharacters(in: .whitespaces)
+        switch await BrewRunner.tapExists(wanted) {
+        case .some(true): tapStatus = "Found on GitHub."
+        case .some(false): tapStatus = "Not found on GitHub."
+        case .none: tapStatus = "Use the form user/repo."
         }
     }
 
@@ -330,7 +364,9 @@ private struct AddEntrySheet: View {
         picked = result
         kind = result.kind
         name = result.name
+        if let id = result.masID { masIDText = String(id) }
         info = nil
+        guard result.kind != .mas else { return }
         Task {
             let found = try? await BrewRunner.info(for: result)
             if picked == result { info = found }
@@ -364,10 +400,7 @@ private struct InstallSheet: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    Text(model.installLog.isEmpty ? " " : model.installLog)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LogText(text: model.installLog)
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(8)
@@ -492,14 +525,149 @@ private struct CleanupSheet: View {
                 EmptyView()
             }
             ScrollView {
-                Text(model.removalLog)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                LogText(text: model.removalLog)
             }
             .frame(height: 110)
             .padding(6)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+}
+
+/// Brew output with warning blocks hidden by default (a button shows them, dimmed).
+private struct LogText: View {
+    let text: String
+    @AppStorage("hideWarnings") private var hideWarnings = true
+
+    var body: some View {
+        let filtered = LogFormat.withoutWarnings(text)
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if hideWarnings {
+                    Text(filtered.text.isEmpty ? " " : filtered.text)
+                } else {
+                    Text(dimmed)
+                }
+            }
+            .font(.system(.caption, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if filtered.hidden > 0 {
+                Button(hideWarnings ? "Show \(filtered.hidden) warning lines" : "Hide warnings") {
+                    hideWarnings.toggle()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+    }
+
+    private var dimmed: AttributedString {
+        var result = AttributedString()
+        let lines = LogFormat.classify(text)
+        for (index, line) in lines.enumerated() {
+            var piece = AttributedString(line.text + (index < lines.count - 1 ? "\n" : ""))
+            if line.isWarning { piece.foregroundColor = .secondary }
+            result += piece
+        }
+        return result
+    }
+}
+
+private struct UpgradeSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: Set<String> = []
+
+    private var running: Bool { model.upgradeRun == .running }
+    private var checking: Bool { if case .checking = model.upgradeCheck { true } else { false } }
+
+    private var packages: [OutdatedPackage] {
+        if case .ready(let list) = model.upgradeCheck { list } else { [] }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Upgrades").font(.headline)
+
+            switch model.upgradeCheck {
+            case .idle:
+                EmptyView()
+            case .checking(let message):
+                VStack { ProgressView(message) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(let message):
+                ContentUnavailableView("Could not check", systemImage: "xmark.octagon",
+                                       description: Text(message))
+            case .ready(let list) where list.isEmpty:
+                ContentUnavailableView("Everything is up to date", systemImage: "checkmark.seal",
+                                       description: Text("Press Refresh Index to ask Homebrew for newer versions."))
+            case .ready(let list):
+                List(list) { package in
+                    HStack {
+                        Toggle(isOn: Binding(
+                            get: { chosen.contains(package.id) },
+                            set: { on in if on { chosen.insert(package.id) } else { chosen.remove(package.id) } }
+                        )) { EmptyView() }
+                        .toggleStyle(.checkbox)
+                        .disabled(running)
+                        .accessibilityLabel("Upgrade \(package.name)")
+                        Text(package.name).font(.system(.body, design: .monospaced))
+                        Spacer()
+                        Text("\(package.installed) → \(package.current)")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(package.kind == .cask ? "Cask" : "Formula")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if model.upgradeRun != .running || !model.upgradeLog.isEmpty, model.upgradeRun != .idle {
+                logPane
+            }
+
+            HStack {
+                Button("Refresh Index") {
+                    Task { await model.checkUpgrades(refreshIndex: true) }
+                }
+                .disabled(running || checking)
+                .help("Runs brew update, then checks again")
+                Spacer()
+                Button("Upgrade \(chosen.count) Selected") {
+                    let picked = packages.filter { chosen.contains($0.id) }
+                    Task { await model.upgrade(picked) }
+                }
+                .disabled(chosen.isEmpty || running)
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).disabled(running)
+            }
+        }
+        .padding()
+        .frame(width: 600, height: 520)
+        .interactiveDismissDisabled(running)
+        .onChange(of: model.upgradeCheck) {
+            // Everything starts ticked: the list is a to-do, and the button is the confirmation.
+            chosen = Set(packages.map(\.id))
+        }
+    }
+
+    private var logPane: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch model.upgradeRun {
+            case .running:
+                HStack { ProgressView().controlSize(.small); Text("Upgrading…") }
+            case .finished(let upgraded, let failed):
+                Label(failed == 0 ? "Upgraded \(upgraded)" : "Upgraded \(upgraded), \(failed) failed",
+                      systemImage: failed == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(failed == 0 ? .green : .orange)
+            case .failed(let message):
+                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.red)
+            case .idle:
+                EmptyView()
+            }
+            ScrollView { LogText(text: model.upgradeLog) }
+                .frame(height: 130)
+                .padding(6)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
         }
     }
 }

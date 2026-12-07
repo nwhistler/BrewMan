@@ -8,7 +8,7 @@ It works on the four component files that `~/brewfile/Brewfile` loads:
 
 ## Status
 
-Phases 1 to 4 are done. Phase 1 is read-only:
+Phases 1 to 4 and the follow-ups below are done. Phase 1 is read-only:
 
 - Parses the four files. Each line is kept as written, so a parse and render gives back the same text.
 - Lists entries by category, with search and a commented-out filter.
@@ -17,6 +17,10 @@ Phases 1 to 4 are done. Phase 1 is read-only:
 - Installs with `brew bundle install --no-upgrade` and streams the output into a sheet (Cancel stops brew). Casks that need `sudo` get a native password dialog through a `SUDO_ASKPASS` helper written to `~/Library/Application Support/BrewMan/askpass.sh`. Homebrew adds `-A` to its own `sudo` calls when that variable is set. A `sudo` call inside a cask's own scripts that does not use `-A` would still fail.
 - Previews `brew bundle cleanup` (dry run only, never `--force`). Each removable item has a Keep button that uncomments or adds its Brewfile entry. Tick items and confirm to uninstall exactly those: casks first, then formulae, then taps, one `brew uninstall`/`untap` per item with live output. It does not run `brew bundle cleanup --force`, so the `brew cleanup` Cellar step is never triggered. Nothing is ticked by default, and a failure on one item does not stop the others.
 - Searches Homebrew (formulae and casks) from the Add sheet. Picking a result fills in the name and type and shows its description and homepage; results already in a Brewfile are marked. The App Store (`mas`) and taps are still typed by hand.
+- Upgrades: lists outdated formulae and casks (`brew outdated`), with Refresh Index (`brew update`) and one `brew upgrade` per ticked package, streamed live. Pinned packages are skipped. Casks that need `sudo` use the askpass dialog.
+- The Add sheet also searches the App Store (`mas search`, which fills in the id) and checks that a tap exists on GitHub (`github.com/user/homebrew-repo`).
+- Install, removal and upgrade logs hide Homebrew warning blocks (such as tap deprecation notices) and show a count; a button shows them dimmed. Errors are never hidden.
+- The Dock icon shows how many Brewfile items are not installed.
 - Toggles an entry between active and commented out (`#cask "x"`). Only that line changes.
 - Adds an entry in sorted position (rejects duplicates, including commented-out ones). Edits re-read the file first, so outside changes are not overwritten.
 
