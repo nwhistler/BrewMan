@@ -176,9 +176,7 @@ private struct EntryDetailView: View {
                 if let id = entry.masID {
                     LabeledContent("App Store ID", value: String(id))
                 }
-                if let note = entry.note {
-                    LabeledContent("Note", value: note)
-                }
+                NoteRow(entry: entry).id(entry.id)
                 LabeledContent("File line") {
                     Text(entry.raw).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 }
@@ -199,6 +197,51 @@ private struct EntryDetailView: View {
         } else {
             ContentUnavailableView("No Selection", systemImage: "shippingbox",
                                    description: Text("Choose an entry to see its details."))
+        }
+    }
+}
+
+private struct NoteRow: View {
+    @Environment(AppModel.self) private var model
+    let entry: BrewEntry
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        LabeledContent("Note") {
+            if editing {
+                HStack {
+                    TextField("Note", text: $draft, prompt: Text("Leave empty to remove"))
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focused)
+                        .onSubmit(save)
+                        .onExitCommand { editing = false }
+                    Button("Save", action: save).keyboardShortcut(.defaultAction)
+                    Button("Cancel") { editing = false }
+                }
+            } else {
+                HStack {
+                    if let note = entry.note {
+                        Text(note).multilineTextAlignment(.trailing).textSelection(.enabled)
+                    } else {
+                        Text("None").foregroundStyle(.secondary)
+                    }
+                    Button(entry.note == nil ? "Add" : "Edit") {
+                        draft = entry.note ?? ""
+                        editing = true
+                        focused = true
+                    }
+                    .help(entry.note == nil ? "Add a note to this entry" : "Edit this entry's note")
+                }
+            }
+        }
+    }
+
+    private func save() {
+        editing = false
+        if draft.trimmingCharacters(in: .whitespaces) != (entry.note ?? "") {
+            model.setNote(entry, to: draft)
         }
     }
 }

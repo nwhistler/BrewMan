@@ -114,6 +114,29 @@ public struct BrewfileDocument: Sendable {
         return insertAt
     }
 
+    /// Sets, changes or removes (nil or empty) the `# note` on one entry. Options such as
+    /// `, trusted: true` and the commented-out state are kept; only the note text changes.
+    public mutating func setNote(lineIndex: Int, expectedRaw: String, note: String?) throws {
+        guard lines.indices.contains(lineIndex),
+              case .entry(let entry) = lines[lineIndex],
+              entry.raw == expectedRaw else { throw EditError.staleLine(lineIndex) }
+        let cleaned = note?
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        let head = String(entry.raw.dropLast(entry.trailer.count))
+        // Everything in the trailer before the note: options, or nothing for a free-text note.
+        var options = ""
+        if let hash = entry.trailer.firstIndex(of: "#") {
+            options = String(entry.trailer[..<hash])
+        } else if entry.trailer.trimmingCharacters(in: .whitespaces).hasPrefix(",") {
+            options = entry.trailer
+        }
+        options = options.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        var raws = lines.map(\.raw)
+        raws[lineIndex] = head + options + (cleaned.isEmpty ? "" : " # " + cleaned)
+        reparse(raws)
+    }
+
     private mutating func reparse(_ raws: [String]) {
         self = BrewfileDocument(kind: kind, text: raws.joined(separator: "\n"))
     }

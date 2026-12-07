@@ -247,6 +247,15 @@ final class AppModel {
         }
     }
 
+    func setNote(_ entry: BrewEntry, to note: String) {
+        do {
+            try store.setNote(entry, to: note)
+            reselect(kind: entry.kind, name: entry.name)
+        } catch {
+            editError = error.localizedDescription
+        }
+    }
+
     /// Returns an error message, or nil on success.
     func add(kind: BrewfileKind, name: String, masID: Int?, note: String) -> String? {
         do {

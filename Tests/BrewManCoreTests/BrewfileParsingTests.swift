@@ -200,3 +200,38 @@ struct AddIntoMixedFileTests {
         #expect(doc.render() == "/-- Brew /\n# brew \"python@3.9\" old\n# brew \"x\" no\nbrew \"ack\"\nbrew \"cowsay\"\nbrew \"jq\"\n")
     }
 }
+
+@Suite("Editing notes")
+struct NoteEditingTests {
+    private func edit(_ line: String, note: String?, kind: BrewfileKind = .cask) throws -> String {
+        var doc = BrewfileDocument(kind: kind, text: line + "\nother\n")
+        let e = try #require(doc.entries.first)
+        try doc.setNote(lineIndex: e.lineIndex, expectedRaw: e.raw, note: note)
+        return doc.render()
+    }
+
+    @Test func addsChangesAndRemovesNotes() throws {
+        #expect(try edit("cask \"a\"", note: "hello") == "cask \"a\" # hello\nother\n")
+        #expect(try edit("cask \"a\" # old", note: "new") == "cask \"a\" # new\nother\n")
+        #expect(try edit("cask \"a\" #old   ", note: nil) == "cask \"a\"\nother\n")
+        #expect(try edit("cask \"a\" # old", note: "  ") == "cask \"a\"\nother\n")
+    }
+
+    @Test func keepsOptionsAndCommentedState() throws {
+        #expect(try edit("cask \"a\", trusted: true # old", note: "new") == "cask \"a\", trusted: true # new\nother\n")
+        #expect(try edit("cask \"a\", trusted: true", note: "n") == "cask \"a\", trusted: true # n\nother\n")
+        #expect(try edit("#cask \"a\" # old", note: "new") == "#cask \"a\" # new\nother\n")
+    }
+
+    @Test func replacesFreeTextNoteAndFlattensNewlines() throws {
+        #expect(try edit("# cask \"authy\" Removing due to security", note: "gone") == "# cask \"authy\" # gone\nother\n")
+        #expect(try edit("cask \"a\"", note: "one\ntwo") == "cask \"a\" # one two\nother\n")
+    }
+
+    @Test func staleNoteEditRejected() {
+        var doc = BrewfileDocument(kind: .cask, text: "cask \"a\"\n")
+        #expect(throws: BrewfileDocument.EditError.self) {
+            try doc.setNote(lineIndex: 0, expectedRaw: "cask \"b\"", note: "x")
+        }
+    }
+}

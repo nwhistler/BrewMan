@@ -43,6 +43,11 @@ public final class BrewfileStore {
         try edit(entry.kind) { try $0.toggle(lineIndex: entry.lineIndex, expectedRaw: entry.raw) }
     }
 
+    /// Changes or removes an entry's note and writes the file.
+    public func setNote(_ entry: BrewEntry, to note: String?) throws {
+        try edit(entry.kind) { try $0.setNote(lineIndex: entry.lineIndex, expectedRaw: entry.raw, note: note) }
+    }
+
     /// Adds a new entry in sorted position and writes the file. Returns its line index.
     @discardableResult
     public func add(kind: BrewfileKind, name: String, masID: Int? = nil, note: String? = nil) throws -> Int {
