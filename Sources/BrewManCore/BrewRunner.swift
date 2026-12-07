@@ -27,8 +27,8 @@ public enum BrewRunnerError: Error, LocalizedError, Sendable {
 /// Runs `/opt/homebrew/bin/brew` directly. This deliberately bypasses the `brew()` shell
 /// function in `~/.zshrc`, so the old analyzer hook never runs.
 ///
-/// Note: commands that need `sudo` (some casks, such as Tunnelblick and Logi Options+)
-/// cannot prompt for a password from a GUI app. That is handled when install is added.
+/// Commands that need `sudo` (some casks, such as Tunnelblick and Logi Options+) get a
+/// password dialog through `Askpass` when `useAskpass` is set on `install`.
 public enum BrewRunner {
     public static let brewPath = "/opt/homebrew/bin/brew"
 
@@ -70,6 +70,70 @@ public enum BrewRunner {
                 ))
             }
         }
+    }
+
+    /// Runs brew and reports output as it arrives. Cancelling the task terminates brew.
+    /// `onOutput` is called from a background queue with each chunk of text.
+    public static func stream(
+        _ arguments: [String],
+        extraEnvironment: [String: String] = [:],
+        onOutput: @escaping @Sendable (String) -> Void
+    ) async throws -> Int32 {
+        guard FileManager.default.isExecutableFile(atPath: brewPath) else {
+            throw BrewRunnerError.brewNotFound(brewPath)
+        }
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["HOMEBREW_NO_AUTO_UPDATE"] = "1"
+        environment["HOMEBREW_NO_ENV_HINTS"] = "1"
+        environment["NONINTERACTIVE"] = "1"
+        for (key, value) in extraEnvironment { environment[key] = value }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: brewPath)
+        process.arguments = arguments
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if !data.isEmpty { onOutput(String(decoding: data, as: UTF8.self)) }
+        }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { finished in
+                    pipe.fileHandleForReading.readabilityHandler = nil
+                    // Flush anything the handler had not read yet.
+                    let rest = pipe.fileHandleForReading.readDataToEndOfFile()
+                    if !rest.isEmpty { onOutput(String(decoding: rest, as: UTF8.self)) }
+                    continuation.resume(returning: finished.terminationStatus)
+                }
+                do {
+                    try process.run()
+                } catch {
+                    pipe.fileHandleForReading.readabilityHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    /// `brew bundle install --no-upgrade`, with live output. With `useAskpass`, casks that
+    /// need `sudo` show a password dialog instead of failing.
+    public static func install(
+        brewfile: URL,
+        useAskpass: Bool = true,
+        onOutput: @escaping @Sendable (String) -> Void
+    ) async throws -> Int32 {
+        var extra: [String: String] = [:]
+        if useAskpass { extra["SUDO_ASKPASS"] = try Askpass.install().path }
+        return try await stream(
+            ["bundle", "install", "--no-upgrade", "--file=\(brewfile.path)"],
+            extraEnvironment: extra, onOutput: onOutput)
     }
 
     public static func bundleCheck(brewfile: URL) async throws -> BundleCheckResult {

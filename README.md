@@ -8,22 +8,21 @@ It works on the four component files that `~/brewfile/Brewfile` loads:
 
 ## Status
 
-Phase 1 (this skeleton) is read-only:
+Phases 1 to 4 are done. Phase 1 is read-only:
 
 - Parses the four files. Each line is kept as written, so a parse and render gives back the same text.
 - Lists entries by category, with search and a commented-out filter.
 - Runs `brew bundle check` and shows what is not installed.
 
+- Installs with `brew bundle install --no-upgrade` and streams the output into a sheet (Cancel stops brew). Casks that need `sudo` get a native password dialog through a `SUDO_ASKPASS` helper written to `~/Library/Application Support/BrewMan/askpass.sh`. Homebrew adds `-A` to its own `sudo` calls when that variable is set. A `sudo` call inside a cask's own scripts that does not use `-A` would still fail.
+- Previews `brew bundle cleanup` (dry run only, never `--force`). Each removable item has a Keep button that uncomments or adds its Brewfile entry. Tick items and confirm to uninstall exactly those: casks first, then formulae, then taps, one `brew uninstall`/`untap` per item with live output. It does not run `brew bundle cleanup --force`, so the `brew cleanup` Cellar step is never triggered. Nothing is ticked by default, and a failure on one item does not stop the others.
+- Searches Homebrew (formulae and casks) from the Add sheet. Picking a result fills in the name and type and shows its description and homepage; results already in a Brewfile are marked. The App Store (`mas`) and taps are still typed by hand.
+- Toggles an entry between active and commented out (`#cask "x"`). Only that line changes.
+- Adds an entry in sorted position (rejects duplicates, including commented-out ones). Edits re-read the file first, so outside changes are not overwritten.
+
 ## Roadmap
 
-1. Toggle an entry between active and commented out (`#cask "x"`).
-2. Add an entry, inserted in sorted position.
-3. Install: `brew bundle install --no-upgrade`, with live output.
-4. Cleanup: show `brew bundle cleanup` as a dry run first, and let you keep an item (add or uncomment it) before anything is removed.
-5. Retire `~/brewfile/web_app` once this covers the same ground.
-
-Casks that need `sudo` (Tunnelblick, Logi Options+) cannot ask for a password from a
-GUI app. The install step will need an askpass helper or a hand-off to Terminal.
+1. Retire `~/brewfile/web_app` once this covers the same ground.
 
 ## Layout
 
@@ -32,6 +31,7 @@ GUI app. The install step will need an askpass helper or a hand-off to Terminal.
     Tests/                 Swift Testing suites
     scripts/bundle.sh      build and wrap into build/BrewMan.app
     Resources/Info.plist   bundle metadata
+    Resources/AppIcon.icns light Dock/Finder icon (dark sibling: AppIcon-Dark.icns)
 
 ## Build and run
 

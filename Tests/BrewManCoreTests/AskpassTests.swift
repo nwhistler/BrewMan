@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+@testable import BrewManCore
+
+@Suite("Askpass and streaming")
+struct AskpassTests {
+    @Test func helperIsOwnerOnlyExecutableAndValidBash() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "brewman-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = try Askpass.install(in: dir)
+        let perms = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        #expect(perms == 0o700)
+
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/bin/bash")
+        check.arguments = ["-n", url.path]
+        try check.run()
+        check.waitUntilExit()
+        #expect(check.terminationStatus == 0)
+    }
+
+    @Test func streamDeliversOutputAndExitCode() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: BrewRunner.brewPath))
+        let box = LockedString()
+        let code = try await BrewRunner.stream(["--version"]) { box.append($0) }
+        #expect(code == 0)
+        #expect(box.value.contains("Homebrew"))
+    }
+}
+
+private final class LockedString: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text = ""
+    func append(_ s: String) { lock.lock(); text += s; lock.unlock() }
+    var value: String { lock.lock(); defer { lock.unlock() }; return text }
+}
+
+@Suite("Cleanup plan parsing")
+struct CleanupPlanTests {
+    @Test func parsesRealOutput() {
+        let output = """
+        Warning: something deprecated
+          /opt/homebrew/Library/Taps/f/homebrew-tap/Casks/deeper.rb:14
+
+        Would uninstall casks:
+        tunnelblick
+        Would `brew cleanup`:
+        Would remove: /opt/homebrew/Cellar/cryptography/46.0.3 (311 files, 11.1MB)
+        Run `brew bundle cleanup --force` to make these changes.
+        """
+        let plan = CleanupPlan.parse(output)
+        #expect(plan.sections.count == 2)
+        #expect(plan.sections[0].kind == .cask)
+        #expect(plan.sections[0].items == ["tunnelblick"])
+        #expect(plan.sections[1].kind == nil)
+        #expect(plan.removals.map(\.name) == ["tunnelblick"])
+    }
+
+    @Test func splitsMultipleFormulaeOnOneLine() {
+        let plan = CleanupPlan.parse("Would uninstall formulae:\nwget curl\nWould untap:\nfoo/bar\n")
+        #expect(plan.sections[0].items == ["wget", "curl"])
+        #expect(plan.sections[1].kind == .tap)
+    }
+
+    @Test func nothingToCleanIsEmpty() {
+        #expect(CleanupPlan.parse("").isEmpty)
+    }
+}
+
+@Suite("Brew search")
+struct BrewSearchTests {
+    @Test func parseSearchKeepsNamesOnly() {
+        let out = "Warning: deprecated\n  /opt/homebrew/Library/Taps/f/x.rb:14\n\nwget\nwget2\nf/tap/deeper\n"
+        let names = BrewRunner.parseSearch(out, kind: .brew).map(\.name)
+        #expect(names == ["wget", "wget2", "f/tap/deeper"])
+    }
+
+    @Test func parseInfoReadsFormulaAndCask() {
+        let formula = Data(#"{"formulae":[{"name":"wget","desc":"Internet file retriever","homepage":"https://x"}],"casks":[]}"#.utf8)
+        #expect(BrewRunner.parseInfo(formula)?.description == "Internet file retriever")
+        let cask = Data(#"{"formulae":[],"casks":[{"token":"firefox","desc":"Web browser","homepage":null}]}"#.utf8)
+        #expect(BrewRunner.parseInfo(cask)?.name == "firefox")
+        #expect(BrewRunner.parseInfo(Data("nope".utf8)) == nil)
+    }
+
+    @Test func liveSearchFindsExactMatchFirst() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: BrewRunner.brewPath))
+        let results = try await BrewRunner.search("wget")
+        #expect(results.first?.name == "wget")
+        let info = try await BrewRunner.info(for: #require(results.first))
+        #expect(info?.description != nil)
+    }
+}
+
+@Suite("Removal")
+struct RemovalTests {
+    @Test func commandsTargetOnlyTheNamedItem() {
+        #expect(RemovalItem(kind: .cask, name: "tunnelblick").command == ["uninstall", "--cask", "tunnelblick"])
+        #expect(RemovalItem(kind: .brew, name: "wget").command == ["uninstall", "--formula", "wget"])
+        #expect(RemovalItem(kind: .tap, name: "f/tap").command == ["untap", "f/tap"])
+    }
+
+    @Test func refusesFlagLikeNamesAndMas() {
+        #expect(RemovalItem(kind: .cask, name: "--force").command == nil)
+        #expect(RemovalItem(kind: .mas, name: "Pixelmator").command == nil)
+    }
+
+    @Test func ordersCasksThenFormulaeThenTaps() {
+        let items = [RemovalItem(kind: .tap, name: "a/b"), RemovalItem(kind: .brew, name: "z"),
+                     RemovalItem(kind: .cask, name: "m"), RemovalItem(kind: .mas, name: "x")]
+        #expect(BrewRunner.removalOrder(items).map(\.kind) == [.cask, .brew, .tap])
+    }
+}

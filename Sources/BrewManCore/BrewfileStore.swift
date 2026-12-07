@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Loads the four Brewfile component files from a root folder (default `~/brewfile`).
-/// Read-only for now; writing comes with toggle/add.
+/// Edits re-read the file from disk first, so an outside change is never overwritten.
 @MainActor
 @Observable
 public final class BrewfileStore {
@@ -36,6 +36,29 @@ public final class BrewfileStore {
         }
         documents = newDocuments
         loadErrors = newErrors
+    }
+
+    /// Comments out or restores one entry and writes the file.
+    public func toggle(_ entry: BrewEntry) throws {
+        try edit(entry.kind) { try $0.toggle(lineIndex: entry.lineIndex, expectedRaw: entry.raw) }
+    }
+
+    /// Adds a new entry in sorted position and writes the file. Returns its line index.
+    @discardableResult
+    public func add(kind: BrewfileKind, name: String, masID: Int? = nil, note: String? = nil) throws -> Int {
+        var index = 0
+        try edit(kind) { index = try $0.add(name: name, masID: masID, note: note) }
+        return index
+    }
+
+    private func edit(_ kind: BrewfileKind, _ change: (inout BrewfileDocument) throws -> Void) throws {
+        let url = rootURL.appending(path: kind.fileName)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        var document = BrewfileDocument(kind: kind, text: text)
+        try change(&document)
+        try document.render().write(to: url, atomically: true, encoding: .utf8)
+        documents[kind] = document
+        loadErrors[kind] = nil
     }
 
     public func entries(of kind: BrewfileKind) -> [BrewEntry] {

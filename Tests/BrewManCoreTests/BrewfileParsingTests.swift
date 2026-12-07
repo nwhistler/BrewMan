@@ -136,3 +136,57 @@ struct RealBrewfileTests {
         #expect(!document.entries.isEmpty)
     }
 }
+
+@Suite("BrewfileDocument editing")
+struct BrewfileEditingTests {
+    let text = "/-- Casks /\n\ncask \"arc\"\n#cask \"bravo\" old\n  cask \"zoom\"\n\n/-- notes /\n"
+
+    @Test func toggleOffAndOnRestoresText() throws {
+        var doc = BrewfileDocument(kind: .cask, text: text)
+        let arc = try #require(doc.entries.first { $0.name == "arc" })
+        try doc.toggle(lineIndex: arc.lineIndex, expectedRaw: arc.raw)
+        #expect(doc.render().contains("\n#cask \"arc\"\n"))
+        let off = try #require(doc.entries.first { $0.name == "arc" })
+        #expect(!off.isActive)
+        try doc.toggle(lineIndex: off.lineIndex, expectedRaw: off.raw)
+        #expect(doc.render() == text)
+    }
+
+    @Test func toggleKeepsIndentAndSpacedComment() throws {
+        var doc = BrewfileDocument(kind: .cask, text: "  # cask \"x\" note\n")
+        let e = try #require(doc.entries.first)
+        try doc.toggle(lineIndex: 0, expectedRaw: e.raw)
+        #expect(doc.render() == "  cask \"x\" note\n")
+    }
+
+    @Test func staleToggleIsRejected() {
+        var doc = BrewfileDocument(kind: .cask, text: text)
+        #expect(throws: BrewfileDocument.EditError.self) {
+            try doc.toggle(lineIndex: 2, expectedRaw: "cask \"other\"")
+        }
+    }
+
+    @Test func addInsertsInSortedPosition() throws {
+        var doc = BrewfileDocument(kind: .cask, text: text)
+        try doc.add(name: "charlie", note: "new")
+        let names = doc.entries.map(\.name)
+        #expect(names == ["arc", "bravo", "charlie", "zoom"])
+        #expect(doc.render().contains("cask \"charlie\" # new\n"))
+        #expect(doc.entries.map(\.lineIndex) == [2, 3, 4, 5])
+    }
+
+    @Test func addAfterLastAndIntoEmptyFile() throws {
+        var doc = BrewfileDocument(kind: .cask, text: text)
+        try doc.add(name: "zzz")
+        #expect(doc.entries.last?.name == "zzz")
+        var empty = BrewfileDocument(kind: .mas, text: "")
+        try empty.add(name: "Pixelmator Pro", masID: 123)
+        #expect(empty.render() == "mas \"Pixelmator Pro\", id: 123\n")
+    }
+
+    @Test func addRejectsDuplicatesIncludingCommentedOut() {
+        var doc = BrewfileDocument(kind: .cask, text: text)
+        #expect(throws: BrewfileDocument.EditError.duplicate("Bravo")) { try doc.add(name: "Bravo") }
+        #expect(throws: BrewfileDocument.EditError.invalidName) { try doc.add(name: "a\"b") }
+    }
+}
