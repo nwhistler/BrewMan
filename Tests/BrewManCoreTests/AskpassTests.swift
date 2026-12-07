@@ -215,35 +215,39 @@ struct PackageDetailsTests {
     }
 }
 
-@Suite("Source update check")
-struct SourceUpdateTests {
-    private func git(_ dir: URL, _ args: String...) throws -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", dir.path, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t"] + args
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
-        try p.run()
-        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
-        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+@Suite("Release update")
+struct ReleaseUpdateTests {
+    @Test func versionComparison() {
+        #expect(ReleaseUpdate.isNewer("0.10.0", than: "0.9.2"))
+        #expect(ReleaseUpdate.isNewer("v1.0", than: "0.9.9"))
+        #expect(!ReleaseUpdate.isNewer("0.2.0", than: "0.2.0"))
+        #expect(!ReleaseUpdate.isNewer("0.2", than: "0.2.0"))
+        #expect(!ReleaseUpdate.isNewer("0.1.9", than: "0.2.0"))
     }
 
-    @Test func reportsNewCommitsOnly() async throws {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "bm-src-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        _ = try git(dir, "init", "-q")
-        _ = try git(dir, "commit", "-q", "--allow-empty", "-m", "first")
-        let built = try git(dir, "rev-parse", "HEAD")
+    @Test func parsesLatestRelease() {
+        let json = Data(#"""
+        {"tag_name":"v0.2.0","body":"- Fixed things\n","html_url":"https://github.com/nwhistler/BrewMan/releases/tag/v0.2.0","draft":false,"prerelease":false,
+         "assets":[{"name":"BrewMan-0.2.0.zip","browser_download_url":"https://github.com/nwhistler/BrewMan/releases/download/v0.2.0/BrewMan-0.2.0.zip"},
+                   {"name":"BrewMan-0.2.0.zip.sha256","browser_download_url":"https://github.com/nwhistler/BrewMan/releases/download/v0.2.0/BrewMan-0.2.0.zip.sha256"}]}
+        """#.utf8)
+        let r = ReleaseUpdate.parseLatest(json)
+        #expect(r?.version == "0.2.0")
+        #expect(r?.notes == "- Fixed things")
+        #expect(r?.checksumURL != nil)
+        #expect(ReleaseUpdate.parseLatest(Data(#"{"tag_name":"v1","assets":[]}"#.utf8)) == nil)
+        #expect(ReleaseUpdate.parseLatest(Data(#"{"tag_name":"v1","prerelease":true,"assets":[{"name":"BrewMan-1.zip","browser_download_url":"https://x/y.zip"}]}"#.utf8)) == nil)
+        #expect(ReleaseUpdate.parseLatest(Data(#"{"tag_name":"v1","assets":[{"name":"BrewMan-1.zip","browser_download_url":"http://x/y.zip"}]}"#.utf8)) == nil)
+    }
 
-        #expect(await SourceUpdate.check(sourcePath: dir.path, builtCommit: built) == nil)
-
-        _ = try git(dir, "commit", "-q", "--allow-empty", "-m", "second")
-        _ = try git(dir, "commit", "-q", "--allow-empty", "-m", "third")
-        let info = await SourceUpdate.check(sourcePath: dir.path, builtCommit: built)
-        #expect(info?.changes == ["third", "second"])
-
-        #expect(await SourceUpdate.check(sourcePath: dir.path, builtCommit: "") == nil)
-        #expect(await SourceUpdate.check(sourcePath: "/nonexistent-\(UUID().uuidString)", builtCommit: built) == nil)
+    @Test func checksumVerification() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "sum-\(UUID().uuidString)")
+        try Data("hello\n".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let good = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  BrewMan.zip\n"
+        #expect(ReleaseUpdate.verify(file: file, checksumText: good))
+        #expect(ReleaseUpdate.verify(file: file, checksumText: good.uppercased()))
+        #expect(!ReleaseUpdate.verify(file: file, checksumText: String(repeating: "0", count: 64)))
+        #expect(!ReleaseUpdate.verify(file: file, checksumText: ""))
     }
 }

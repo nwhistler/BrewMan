@@ -75,13 +75,12 @@ final class AppModel {
     private(set) var upgradeLinks: [String: ReleaseLink] = [:]
     enum AppUpdateState: Equatable {
         case none
-        case available(SourceUpdateInfo)
+        case available(ReleaseInfo)
         case updating(String)
         case failed(String)
     }
     private(set) var appUpdate: AppUpdateState = .none
-    private var dismissedCommit: String?
-    private var updateTail: [String] = []
+    private var dismissedVersion: String?
     private var installTask: Task<Void, Never>?
 
     func detailsKey(_ entry: BrewEntry) -> String { "\(entry.kind.rawValue):\(entry.name)" }
@@ -246,72 +245,67 @@ final class AppModel {
 
     // MARK: Updating Brew Man itself
 
-    private static var builtCommit: String? { Bundle.main.object(forInfoDictionaryKey: "BrewManCommit") as? String }
-    private static var sourcePath: String? { Bundle.main.object(forInfoDictionaryKey: "BrewManSourcePath") as? String }
+    static var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
 
-    /// Compares the commit this app was built from with the source checkout's HEAD.
-    /// Does nothing for a `swift run` binary, which carries no build stamp.
+    private var tasksRunning: Bool {
+        installState == .running || upgradeRun == .running || removalState == .running
+    }
+
+    /// Asks GitHub for the latest release. Skipped for a `swift run` binary, which is not an app bundle.
     func checkAppUpdate() async {
         switch appUpdate {
         case .updating, .failed: return
         default: break
         }
-        guard let commit = Self.builtCommit, let path = Self.sourcePath,
-              let info = await SourceUpdate.check(sourcePath: path, builtCommit: commit),
-              info.headCommit != dismissedCommit else {
+        guard Bundle.main.bundleURL.pathExtension == "app",
+              let release = try? await ReleaseUpdate.fetchLatest(),
+              ReleaseUpdate.isNewer(release.version, than: Self.currentVersion),
+              release.version != dismissedVersion else {
             appUpdate = .none
             return
         }
-        appUpdate = .available(info)
+        appUpdate = .available(release)
     }
 
+    /// At launch and every 3 hours (GitHub allows 60 anonymous requests an hour).
     func watchForAppUpdates() async {
         while !Task.isCancelled {
             await checkAppUpdate()
-            try? await Task.sleep(for: .seconds(600))
+            try? await Task.sleep(for: .seconds(3 * 3600))
         }
     }
 
     func dismissAppUpdate() {
-        if case .available(let info) = appUpdate { dismissedCommit = info.headCommit }
+        if case .available(let release) = appUpdate { dismissedVersion = release.version }
         appUpdate = .none
     }
 
-    /// Builds the release from the source checkout, installs it over this app and relaunches.
-    /// `scripts/install.sh` quits this app once the new copy is ready.
-    func startAppUpdate() {
-        guard let source = Self.sourcePath, Bundle.main.bundleURL.pathExtension == "app" else { return }
-        let script = source + "/scripts/install.sh"
-        guard FileManager.default.isExecutableFile(atPath: script) else {
-            appUpdate = .failed("The update script was not found at \(script).")
+    /// Downloads and verifies the release, then quits so a helper can swap the new app in and reopen it.
+    func startAppUpdate(_ release: ReleaseInfo) {
+        let destination = Bundle.main.bundleURL
+        guard destination.pathExtension == "app" else { return }
+        guard !tasksRunning else {
+            appUpdate = .failed("Wait for the running install, upgrade or removal to finish, then try again.")
             return
         }
-        updateTail = []
-        appUpdate = .updating("Starting…")
-        let destination = Bundle.main.bundleURL.path
+        guard ReleaseUpdate.canReplace(destination) else {
+            appUpdate = .failed("Brew Man cannot replace itself in \(destination.deletingLastPathComponent().path). Check that folder's permissions.")
+            return
+        }
+        appUpdate = .updating("Downloading Brew Man \(release.version)…")
         Task {
             do {
-                let code = try await BrewRunner.stream([script, destination], executable: "/bin/bash") { text in
-                    Task { @MainActor in self.noteUpdateOutput(text) }
-                }
-                // Reaching here means the script ended without quitting this app.
-                appUpdate = code == 0
-                    ? .failed("The update finished but the app did not restart. Open it again from \(destination).")
-                    : .failed(updateTail.suffix(4).joined(separator: "\n"))
+                let newApp = try await ReleaseUpdate.download(release)
+                appUpdate = .updating("Restarting…")
+                try ReleaseUpdate.startReplacement(
+                    newApp: newApp, destination: destination, waitingFor: ProcessInfo.processInfo.processIdentifier)
+                NSApp.terminate(nil)
             } catch {
                 appUpdate = .failed(error.localizedDescription)
             }
         }
-    }
-
-    private func noteUpdateOutput(_ text: String) {
-        guard case .updating = appUpdate else { return }
-        // Swift's build progress uses ANSI codes and carriage returns.
-        let plain = text.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
-        let lines = plain.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        updateTail = Array((updateTail + lines).suffix(12))
-        if let last = lines.last { appUpdate = .updating(last) }
     }
 
     func cancelInstall() { installTask?.cancel() }

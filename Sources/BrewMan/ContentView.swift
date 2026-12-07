@@ -760,46 +760,44 @@ private struct UpgradeSheet: View {
     }
 }
 
-/// Bottom-right notice that the source has commits newer than this build, with an Update button.
+/// Bottom-right notice that a newer release is on GitHub, with an Update button.
 private struct AppUpdateBanner: View {
     @Environment(AppModel.self) private var model
+    @State private var lastRelease: ReleaseInfo?
 
     var body: some View {
         switch model.appUpdate {
         case .none:
             EmptyView()
-        case .available(let info):
+        case .available(let release):
             card {
-                Text("A new version of Brew Man is available").font(.headline)
-                if info.changes.isEmpty {
-                    Text("The source has newer changes than this build.").font(.callout).foregroundStyle(.secondary)
-                } else {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(info.changes.prefix(4), id: \.self) { Text("• \($0)").lineLimit(2) }
-                        if info.changes.count > 4 {
-                            Text("and \(info.changes.count - 4) more").foregroundStyle(.secondary)
-                        }
-                    }
-                    .font(.callout)
+                Text("Brew Man \(release.version) is available").font(.headline)
+                Text("You have \(AppModel.currentVersion).").font(.callout).foregroundStyle(.secondary)
+                if !release.notes.isEmpty {
+                    Text(release.notes).font(.callout).lineLimit(6)
+                }
+                if let page = release.pageURL {
+                    Link("Release notes on GitHub", destination: page).font(.callout)
                 }
                 HStack {
-                    Button("Update") { model.startAppUpdate() }.keyboardShortcut(.defaultAction)
+                    Button("Update") { lastRelease = release; model.startAppUpdate(release) }
+                        .keyboardShortcut(.defaultAction)
                     Button("Later") { model.dismissAppUpdate() }
                 }
-                Text("Builds the app and restarts it. This takes about a minute.")
+                Text("Downloads the update, then closes and reopens Brew Man.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .updating(let line):
             card {
                 HStack { ProgressView().controlSize(.small); Text("Updating Brew Man…").font(.headline) }
-                Text(line).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(2)
+                Text(line).font(.callout).foregroundStyle(.secondary)
             }
         case .failed(let message):
             card {
                 Label("Update failed", systemImage: "xmark.octagon.fill").font(.headline).foregroundStyle(.red)
-                Text(message).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(6)
+                Text(message).font(.callout).textSelection(.enabled).lineLimit(6)
                 HStack {
-                    Button("Try Again") { model.startAppUpdate() }
+                    if let lastRelease { Button("Try Again") { model.startAppUpdate(lastRelease) } }
                     Button("Dismiss") { model.dismissAppUpdate() }
                 }
             }

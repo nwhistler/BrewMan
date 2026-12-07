@@ -19,13 +19,13 @@ cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Resources/AppIcon-Dark.icns" "$APP/Contents/Resources/AppIcon-Dark.icns"
 
-# Record which commit and folder this build came from, so the app can tell when the
-# source has newer commits (see SourceUpdate).
-COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
-/usr/libexec/PlistBuddy \
-    -c "Add :BrewManCommit string $COMMIT" \
-    -c "Add :BrewManSourcePath string $ROOT" \
-    "$APP/Contents/Info.plist"
+# Releases set the version: BREWMAN_VERSION=0.2.0 scripts/bundle.sh
+if [[ -n "${BREWMAN_VERSION:-}" ]]; then
+    /usr/libexec/PlistBuddy \
+        -c "Set :CFBundleShortVersionString $BREWMAN_VERSION" \
+        -c "Set :CFBundleVersion $BREWMAN_VERSION" \
+        "$APP/Contents/Info.plist"
+fi
 
 # Ad-hoc signature: enough to launch locally. It is not notarized, so do not distribute it.
 codesign --force --sign - "$APP"
