@@ -22,7 +22,7 @@ Phases 1 to 4 are done. Phase 1 is read-only:
 
 ## Roadmap
 
-1. Retire `~/brewfile/web_app` once this covers the same ground.
+The old Python web app (`~/brewfile/web_app`), its launchd agents and its `brew bundle` hook in `~/.zshrc` were retired on 2026-12-06. Brew Man replaces them.
 
 ## Layout
 
