@@ -82,11 +82,12 @@ public enum BrewRunner {
     /// `onOutput` is called from a background queue with each chunk of text.
     public static func stream(
         _ arguments: [String],
+        executable: String = brewPath,
         extraEnvironment: [String: String] = [:],
         onOutput: @escaping @Sendable (String) -> Void
     ) async throws -> Int32 {
-        guard FileManager.default.isExecutableFile(atPath: brewPath) else {
-            throw BrewRunnerError.brewNotFound(brewPath)
+        guard FileManager.default.isExecutableFile(atPath: executable) else {
+            throw BrewRunnerError.brewNotFound(executable)
         }
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -96,7 +97,7 @@ public enum BrewRunner {
         for (key, value) in extraEnvironment { environment[key] = value }
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: brewPath)
+        process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.environment = environment
         let pipe = Pipe()

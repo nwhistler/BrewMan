@@ -73,6 +73,15 @@ final class AppModel {
     private(set) var detailsLoading: Set<String> = []
     private(set) var detailsFailed: Set<String> = []
     private(set) var upgradeLinks: [String: ReleaseLink] = [:]
+    enum AppUpdateState: Equatable {
+        case none
+        case available(SourceUpdateInfo)
+        case updating(String)
+        case failed(String)
+    }
+    private(set) var appUpdate: AppUpdateState = .none
+    private var dismissedCommit: String?
+    private var updateTail: [String] = []
     private var installTask: Task<Void, Never>?
 
     func detailsKey(_ entry: BrewEntry) -> String { "\(entry.kind.rawValue):\(entry.name)" }
@@ -233,6 +242,76 @@ final class AppModel {
             await UpdateNotifier.checkAndNotify(refreshIndex: false)
             try? await Task.sleep(for: .seconds(6 * 3600))
         }
+    }
+
+    // MARK: Updating Brew Man itself
+
+    private static var builtCommit: String? { Bundle.main.object(forInfoDictionaryKey: "BrewManCommit") as? String }
+    private static var sourcePath: String? { Bundle.main.object(forInfoDictionaryKey: "BrewManSourcePath") as? String }
+
+    /// Compares the commit this app was built from with the source checkout's HEAD.
+    /// Does nothing for a `swift run` binary, which carries no build stamp.
+    func checkAppUpdate() async {
+        switch appUpdate {
+        case .updating, .failed: return
+        default: break
+        }
+        guard let commit = Self.builtCommit, let path = Self.sourcePath,
+              let info = await SourceUpdate.check(sourcePath: path, builtCommit: commit),
+              info.headCommit != dismissedCommit else {
+            appUpdate = .none
+            return
+        }
+        appUpdate = .available(info)
+    }
+
+    func watchForAppUpdates() async {
+        while !Task.isCancelled {
+            await checkAppUpdate()
+            try? await Task.sleep(for: .seconds(600))
+        }
+    }
+
+    func dismissAppUpdate() {
+        if case .available(let info) = appUpdate { dismissedCommit = info.headCommit }
+        appUpdate = .none
+    }
+
+    /// Builds the release from the source checkout, installs it over this app and relaunches.
+    /// `scripts/install.sh` quits this app once the new copy is ready.
+    func startAppUpdate() {
+        guard let source = Self.sourcePath, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let script = source + "/scripts/install.sh"
+        guard FileManager.default.isExecutableFile(atPath: script) else {
+            appUpdate = .failed("The update script was not found at \(script).")
+            return
+        }
+        updateTail = []
+        appUpdate = .updating("Starting…")
+        let destination = Bundle.main.bundleURL.path
+        Task {
+            do {
+                let code = try await BrewRunner.stream([script, destination], executable: "/bin/bash") { text in
+                    Task { @MainActor in self.noteUpdateOutput(text) }
+                }
+                // Reaching here means the script ended without quitting this app.
+                appUpdate = code == 0
+                    ? .failed("The update finished but the app did not restart. Open it again from \(destination).")
+                    : .failed(updateTail.suffix(4).joined(separator: "\n"))
+            } catch {
+                appUpdate = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func noteUpdateOutput(_ text: String) {
+        guard case .updating = appUpdate else { return }
+        // Swift's build progress uses ANSI codes and carriage returns.
+        let plain = text.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
+        let lines = plain.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        updateTail = Array((updateTail + lines).suffix(12))
+        if let last = lines.last { appUpdate = .updating(last) }
     }
 
     func cancelInstall() { installTask?.cancel() }

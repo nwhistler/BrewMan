@@ -50,6 +50,7 @@ struct BrewManApp: App {
                     model.reload()
                     await model.watchForUpdates()
                 }
+                .task { await model.watchForAppUpdates() }
         }
         Settings { SettingsView() }
         .commands {

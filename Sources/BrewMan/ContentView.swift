@@ -69,6 +69,7 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { StatusBar() }
+        .overlay(alignment: .bottomTrailing) { AppUpdateBanner().padding(.trailing, 16).padding(.bottom, 48) }
         .sheet(isPresented: $model.showingAddSheet) { AddEntrySheet() }
         .sheet(isPresented: $model.showingInstallSheet) { InstallSheet() }
         .sheet(isPresented: $model.showingCleanupSheet) { CleanupSheet() }
@@ -756,5 +757,61 @@ private struct UpgradeSheet: View {
                 .padding(6)
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
         }
+    }
+}
+
+/// Bottom-right notice that the source has commits newer than this build, with an Update button.
+private struct AppUpdateBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch model.appUpdate {
+        case .none:
+            EmptyView()
+        case .available(let info):
+            card {
+                Text("A new version of Brew Man is available").font(.headline)
+                if info.changes.isEmpty {
+                    Text("The source has newer changes than this build.").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(info.changes.prefix(4), id: \.self) { Text("• \($0)").lineLimit(2) }
+                        if info.changes.count > 4 {
+                            Text("and \(info.changes.count - 4) more").foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.callout)
+                }
+                HStack {
+                    Button("Update") { model.startAppUpdate() }.keyboardShortcut(.defaultAction)
+                    Button("Later") { model.dismissAppUpdate() }
+                }
+                Text("Builds the app and restarts it. This takes about a minute.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case .updating(let line):
+            card {
+                HStack { ProgressView().controlSize(.small); Text("Updating Brew Man…").font(.headline) }
+                Text(line).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(2)
+            }
+        case .failed(let message):
+            card {
+                Label("Update failed", systemImage: "xmark.octagon.fill").font(.headline).foregroundStyle(.red)
+                Text(message).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(6)
+                HStack {
+                    Button("Try Again") { model.startAppUpdate() }
+                    Button("Dismiss") { model.dismissAppUpdate() }
+                }
+            }
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) { content() }
+            .padding(14)
+            .frame(width: 320, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
+            .shadow(radius: 8, y: 2)
     }
 }

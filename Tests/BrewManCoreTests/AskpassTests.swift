@@ -214,3 +214,36 @@ struct PackageDetailsTests {
         #expect(PackageDetailsLoader.parseMasList(" 497799835  Xcode  (27.1)\n")[497799835] == "27.1")
     }
 }
+
+@Suite("Source update check")
+struct SourceUpdateTests {
+    private func git(_ dir: URL, _ args: String...) throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", dir.path, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t"] + args
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+        try p.run()
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @Test func reportsNewCommitsOnly() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "bm-src-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try git(dir, "init", "-q")
+        _ = try git(dir, "commit", "-q", "--allow-empty", "-m", "first")
+        let built = try git(dir, "rev-parse", "HEAD")
+
+        #expect(await SourceUpdate.check(sourcePath: dir.path, builtCommit: built) == nil)
+
+        _ = try git(dir, "commit", "-q", "--allow-empty", "-m", "second")
+        _ = try git(dir, "commit", "-q", "--allow-empty", "-m", "third")
+        let info = await SourceUpdate.check(sourcePath: dir.path, builtCommit: built)
+        #expect(info?.changes == ["third", "second"])
+
+        #expect(await SourceUpdate.check(sourcePath: dir.path, builtCommit: "") == nil)
+        #expect(await SourceUpdate.check(sourcePath: "/nonexistent-\(UUID().uuidString)", builtCommit: built) == nil)
+    }
+}
